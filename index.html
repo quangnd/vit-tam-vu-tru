@@ -19,8 +19,8 @@ const W = 480;
 const H = 720;
 
                                                                            
-                                                            
-                                                                
+                                                                     
+                                                                                    
 
                 
 	          
@@ -30,6 +30,8 @@ const H = 720;
 	               
 	                                       
 	               
+	                                       
+	                
  
 
 const WEAPONS                                                                              = {
@@ -37,6 +39,7 @@ const WEAPONS                                                                   
 	laser: { name: "Tia laser", color: "#22d3ee", wait: 0.17, heat: 0.038 },
 	rocket: { name: "Tên lửa đuổi", color: "#c084fc", wait: 0.38, heat: 0.063 },
 	wave: { name: "Sóng âm", color: "#4ade80", wait: 0.34, heat: 0.066 },
+	bomb: { name: "Đạn bom", color: "#f97316", wait: 0.55, heat: 0.085 },
 };
 
                        
@@ -77,6 +80,8 @@ const WEAPONS                                                                   
 	             
 	              
 	              
+	                                                   
+	                
  
 
 /** What the ducks throw: a bubble unless said otherwise. */
@@ -91,6 +96,16 @@ const WEAPONS                                                                   
  
 
                        
+	                                                  
+	              
+	                 
+	                
+	                                                                    
+	             
+	              
+	                                
+	                
+	                               
 	                                          
 	             
 	              
@@ -123,6 +138,8 @@ const WEAPONS                                                                   
 
 const SECTORS = ["Bồn Tắm Ngân Hà", "Dải Bọt Xà Phòng", "Tổ Vịt Chúa"];
 const WAVES_PER_SECTOR = 4;
+const MAX_POWER = 5;
+const MAX_LIVES = 5;
 /** The beam: how long it burns after its warning, and half its width. */
 const BEAM_FIRES = 0.8;
 const BEAM_HALF = 24;
@@ -133,6 +150,13 @@ const queenHp = (level        ) => 25 * level * (level + 9);
 
 function createGame(best        )       {
 	return {
+		wings: 0,
+		wingCool: 0,
+		volleys: 0,
+		note: 0,
+		notes: 0,
+		quacked: 0,
+		quack: () => {},
 		mode: "title",
 		wave: 1,
 		score: 0,
@@ -166,7 +190,7 @@ function createGame(best        )       {
 /** Starts at the first wave of a sector: 0 for a new game. */
 function start(g      , sector        )       {
 	const fresh = createGame(g.best);
-	Object.assign(g, fresh, { keys: g.keys, sound: g.sound, mode: "play", wave: sector * WAVES_PER_SECTOR + 1 });
+	Object.assign(g, fresh, { keys: g.keys, sound: g.sound, quack: g.quack, mode: "play", wave: sector * WAVES_PER_SECTOR + 1 });
 	spawnWave(g);
 }
 
@@ -244,11 +268,15 @@ const COLORS                       = {
 function damage(g      , j      , amount        )       {
 	j.hp -= amount;
 	j.flash = 0.08;
+	if (g.time - g.quacked > 0.12) {
+		g.quacked = g.time;
+		g.quack(j.kind === "queen");
+	}
 	if (j.hp > 0) return;
 	g.score += { drifter: 100, zapper: 150, shell: 250, splitter: 180, mini: 60, queen: 5000 }[j.kind];
 	burst(g, j.x, j.y, COLORS[j.kind], j.kind === "queen" ? 80 : 14);
 	g.shake = Math.max(g.shake, j.kind === "queen" ? 0.8 : 0.1);
-	g.sound(j.kind === "queen" ? 90 : 260, j.kind === "queen" ? 0.7 : 0.12, 0.4);
+	if (j.kind === "queen") g.sound(90, 0.7, 0.4);
 	if (j.kind === "splitter") {
 		for (const side of [-1, 1]) {
 			const child = duck("mini", j.hx + side * 26, j.hy, 0, g.wave);
@@ -264,7 +292,9 @@ function damage(g      , j      , amount        )       {
 	} else if (roll < 0.025) g.drops.push({ x: j.x, y: j.y, kind: "power" });
 	else if (roll < 0.05) g.drops.push({ x: j.x, y: j.y, kind: "coolant" });
 	else if (roll < 0.06) g.drops.push({ x: j.x, y: j.y, kind: "shield" });
-	else if (roll < 0.085) {
+	else if (roll > 0.985) {
+		if (g.wings < 2) g.drops.push({ x: j.x, y: j.y, kind: "buddy" });
+	} else if (roll < 0.085) {
 		const kinds = Object.keys(WEAPONS)            ;
 		g.drops.push({ x: j.x, y: j.y, kind: kinds[Math.floor(Math.random() * kinds.length)] ?? "laser" });
 	} else if (roll < 0.55) g.drops.push({ x: j.x, y: j.y, kind: "crystal" });
@@ -282,6 +312,7 @@ function hurt(g      )       {
 	}
 	burst(g, g.x, g.y, "#fb923c", 40);
 	g.lives--;
+	g.wings = Math.max(0, g.wings - 1);
 	g.power = Math.max(1, g.power - 1);
 	g.safe = 2;
 	g.heat = 0;
@@ -300,11 +331,12 @@ function fire(g      )       {
 		const n = Math.ceil(p / 2);
 		for (let i = 0; i < n; i++) add((i - (n - 1) / 2) * 22, 0, p > 2 ? 1.5 : 1);
 	} else if (g.weapon === "rocket") {
-		const n = p > 2 ? 3 : 2;
+		const n = p > 4 ? 4 : p > 2 ? 3 : 2;
 		for (let i = 0; i < n; i++) add((i - (n - 1) / 2) * 24, (i - (n - 1) / 2) * 110, p > 1 ? 2.5 : 2);
-	} else if (g.weapon === "wave") add(0, 0, 1.5 + p * 0.5);
+	} else if (g.weapon === "bomb") add(0, 0, 3 + p);
+	else if (g.weapon === "wave") add(0, 0, 1.5 + p * 0.5);
 	else {
-		const fan = [[0], [-9, 9], [-15, 0, 15], [-18, 0, 18]][p - 1] ?? [0];
+		const fan = [[0], [-9, 9], [-15, 0, 15], [-18, 0, 18], [-20, -7, 7, 20]][p - 1] ?? [0];
 		for (const o of fan) add(o, p > 2 ? o * 5 : 0, 1);
 	}
 }
@@ -343,7 +375,7 @@ function boss(g      , j      , dt        )       {
 		j.gifts = (j.gifts ?? 0) + 1;
 		const others = (Object.keys(WEAPONS)            ).filter((k) => k !== g.weapon);
 		const spare       = j.gifts % 4 === 0 ? (others[j.gifts % others.length] ?? "laser") : "coolant";
-		const kind       = g.power < 4 && j.gifts % 4 !== 0 ? "power" : spare;
+		const kind       = g.wings < 2 && j.gifts % 5 === 3 ? "buddy" : g.power < MAX_POWER && j.gifts % 4 !== 0 ? "power" : spare;
 		g.drops.push({ x: 50 + Math.random() * (W - 100), y: j.y + 40, kind });
 		j.supply = 6;
 	}
@@ -403,11 +435,67 @@ function boss(g      , j      , dt        )       {
 	j.fire = Math.max(0.9, 2.2 - quick * 0.25) * (angry ? 0.75 : 1);
 }
 
+const WING_X = 48;
+const wingSides = (g      ) => (g.wings >= 2 ? [-1, 1] : g.wings === 1 ? [-1] : []);
+
+/** A bomb shell going off: everything near takes the full blow. */
+function blast(g      , x        , y        , amount        )       {
+	const reach = 55 + g.power * 9;
+	const wave = (t        , size        , color        , flash = false) =>
+		g.bits.push({ x, y, vx: 0, vy: 0, t, life: t, size, color, ring: !flash, flash });
+	wave(0.45, reach, "#f97316", true);
+	wave(0.22, reach * 0.6, "#fef9c3", true);
+	wave(0.35, reach, "#fde047");
+	wave(0.5, reach * 1.25, "#fb7185");
+	for (let i = 0; i < 18; i++) {
+		const a = (i / 18) * Math.PI * 2 + Math.random() * 0.3;
+		const v = 130 + Math.random() * 200;
+		const color = ["#fff7ed", "#fde047", "#fb923c", "#f43f5e"][i % 4] ?? "#fde047";
+		g.bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0.45, life: 0.45, size: 3 + Math.random() * 4, color, ring: false });
+	}
+	g.sound(120, 0.25, 0.35);
+	for (const j of [...g.ducks]) if (j.hp > 0 && Math.hypot(j.x - x, j.y - y) < reach + j.r) damage(g, j, amount);
+}
+
+const CALM = [220, 0, 330, 294, 0, 262, 330, 0, 196, 0, 294, 262, 0, 247, 294, 370];
+const FIGHT = [220, 220, 262, 220, 311, 220, 294, 262, 208, 208, 247, 208, 294, 208, 277, 330];
+
+/** The tune, note by note: a lazy one for the flocks, a fast one over a drum for the boss. */
+function music(g      , dt        )       {
+	g.note -= dt;
+	if (g.note > 0) return;
+	const fight = g.ducks.some((j) => j.kind === "queen");
+	const tune = fight ? FIGHT : CALM;
+	const note = tune[g.notes % tune.length];
+	if (note) g.sound(note / 2, fight ? 0.11 : 0.22, 1);
+	if (fight && g.notes % 2 === 0) g.sound(95, 0.1, 0.4);
+	g.notes++;
+	g.note = fight ? 0.115 : 0.19;
+}
+
+/** What a cleared wave pays, falling into the next: a heart, and after the boss two, a gun level and a wingman. */
+function reward(g      , boss         )       {
+	const kinds         = boss ? ["heart", "heart", "power", "buddy"] : ["heart"];
+	for (const [i, kind] of kinds.entries()) g.drops.push({ x: W / 2 + (i - (kinds.length - 1) / 2) * 90, y: 40, kind });
+}
+
 function update(g      , dt        )       {
 	if (g.mode !== "play") return;
 	g.time += dt;
 	g.banner -= dt;
 	g.gift -= dt;
+	music(g, dt);
+	g.wingCool -= dt;
+	if (g.wings > 0 && g.wingCool <= 0) {
+		g.wingCool = 0.45;
+		for (const side of wingSides(g))
+			g.shots.push({ x: g.x + side * WING_X, y: g.y, vx: 0, kind: "bubble", damage: 0.8, hit: new Set(), small: true });
+		// Every third volley they launch a missile that seeks its own target.
+		g.volleys++;
+		if (g.volleys % 3 === 0)
+			for (const side of wingSides(g))
+				g.shots.push({ x: g.x + side * WING_X, y: g.y + 6, vx: side * 220, kind: "rocket", damage: 3, hit: new Set(), small: true });
+	}
 	// A full purse turns into a bomb as soon as there is room for one.
 	if (g.crystals >= COINS_PER_BOMB && g.novas < MAX_BOMBS) {
 		g.crystals = 0;
@@ -460,7 +548,7 @@ function update(g      , dt        )       {
 			if (near) s.vx += Math.max(-1400, Math.min(1400, (near.x - s.x) * 14)) * dt;
 			s.vx *= 1 - dt * 3;
 		}
-		s.y -= { bubble: 640, laser: 900, rocket: 430, wave: 440 }[s.kind] * dt;
+		s.y -= { bubble: 640, laser: 900, rocket: 430, wave: 440, bomb: 400 }[s.kind] * dt;
 		s.x += s.vx * dt;
 	}
 	for (const j of [...g.ducks]) {
@@ -500,7 +588,8 @@ function update(g      , dt        )       {
 				if (s.kind === "laser" || s.kind === "wave") s.hit.add(j);
 				else s.y = -999;
 				g.bits.push({ x: s.x, y: j.y + j.r * 0.6, vx: 0, vy: 0, t: 0.15, life: 0.15, size: 16, color: "#ffffff", ring: true });
-				damage(g, j, s.damage);
+				if (s.kind === "bomb") blast(g, s.x, j.y, s.damage);
+				else damage(g, j, s.damage);
 			}
 		}
 		if (j.hp > 0 && j.y > 0 && Math.hypot(g.x - j.x, g.y - j.y) < j.r + 14) {
@@ -540,11 +629,17 @@ function update(g      , dt        )       {
 			if (d.kind === "crystal") {
 				g.score += 50;
 				g.crystals = Math.min(COINS_PER_BOMB, g.crystals + 1);
-			} else if (d.kind === "power") g.power = Math.min(4, g.power + 1);
+			} else if (d.kind === "power") g.power = Math.min(MAX_POWER, g.power + 1);
+			else if (d.kind === "buddy") g.wings = Math.min(2, g.wings + 1);
 			else if (d.kind === "coolant") {
 				g.heat = 0;
 				g.jammed = 0;
 			} else if (d.kind === "shield") g.shield = true;
+			else if (d.kind === "heart") {
+				// A heart too many is worth points.
+				if (g.lives < MAX_LIVES) g.lives++;
+				else g.score += 500;
+			}
 			else {
 				g.weapon = d.kind;
 				g.heat = 0;
@@ -566,8 +661,10 @@ function update(g      , dt        )       {
 	g.best = Math.max(g.best, g.score);
 	// Let the last drops fall before the next wave.
 	if (g.mode === "play" && g.ducks.length === 0 && g.drops.length === 0) {
+		const beaten = g.wave % WAVES_PER_SECTOR === 0;
 		g.wave++;
 		spawnWave(g);
+		reward(g, beaten);
 	}
 }
 
@@ -699,14 +796,17 @@ function drawBoss(c     , j      , time        )       {
 	}
 	c.restore();
 	if (j.hp > 0) {
-		c.fillStyle = "#000000aa";
-		c.fillRect(60, 82, 290, 14);
-		c.fillStyle = angry ? "#dc2626" : "#9333ea";
-		c.fillRect(60, 82, (290 * j.hp) / j.max, 14);
+		const left = W / 2 - 150;
+		c.fillStyle = "#000000cc";
+		c.fillRect(left - 2, 80, 304, 18);
+		c.fillStyle = "#8a0303";
+		c.fillRect(left, 82, (300 * j.hp) / j.max, 14);
+		c.fillStyle = "#c1121f";
+		c.fillRect(left, 82, (300 * j.hp) / j.max, 6);
 		c.textAlign = "center";
 		c.fillStyle = "#ffffff";
 		c.font = "bold 11px system-ui";
-		c.fillText(`VỊT CHÚA · CẤP ${level}${angry ? " · NỔI GIẬN!" : ""}`, 205, 89.5);
+		c.fillText(`BOSS · LV ${level}${angry ? " · RAGE" : ""}`, W / 2, 89.5);
 	}
 }
 
@@ -750,6 +850,7 @@ function drawShot(c     , s      , power        , time        )       {
 	const color = WEAPONS[s.kind].color;
 	c.save();
 	c.translate(s.x, s.y);
+	if (s.small) c.scale(0.6, 0.6);
 	if (s.kind === "laser") {
 		halo(c, 0, 0, 24, color);
 		for (const [w, fill] of [[11, "#22d3ee55"], [6, "#67e8f9"], [2, "#ffffff"]]         ) {
@@ -773,6 +874,34 @@ function drawShot(c     , s      , power        , time        )       {
 		oval(c, 0, 0, 5.5, 13, "#f5f3ff");
 		oval(c, 0, -8, 3.5, 5, "#c084fc");
 		disc(c, 0, 1, 2.5, "#38bdf8");
+	} else if (s.kind === "bomb") {
+		// A ball of plasma: a comet tail, a white-hot heart and sparks circling it.
+		const tail = c.createLinearGradient(0, 0, 0, 46);
+		tail.addColorStop(0, "#fb923ccc");
+		tail.addColorStop(1, "#f43f5e00");
+		c.fillStyle = tail;
+		c.beginPath();
+		c.moveTo(-11, 0);
+		c.quadraticCurveTo(0, 62 + Math.sin(time * 30) * 6, 11, 0);
+		c.fill();
+		halo(c, 0, 0, 30 + Math.sin(time * 22) * 3, "#f97316");
+		const core = c.createRadialGradient(-3, -3, 1, 0, 0, 13);
+		core.addColorStop(0, "#ffffff");
+		core.addColorStop(0.4, "#fde047");
+		core.addColorStop(0.8, "#fb923c");
+		core.addColorStop(1, "#e11d48");
+		disc(c, 0, 0, 12, core);
+		c.strokeStyle = "#fef3c7cc";
+		c.lineWidth = 1.5;
+		for (const tilt of [0.6, -0.6]) {
+			c.beginPath();
+			c.ellipse(0, 0, 18, 6, tilt, 0, Math.PI * 2);
+			c.stroke();
+			const a = time * 14 * Math.sign(tilt);
+			const x = Math.cos(a) * 18;
+			const y = Math.sin(a) * 6;
+			disc(c, x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt), 2.5, "#ffffff");
+		}
 	} else if (s.kind === "wave") {
 		const size = 24 + power * 9;
 		for (const [r, w, fill] of [[size, 7, "#4ade80cc"], [size * 0.7, 4, "#bbf7d0"], [size * 0.42, 2, "#ffffff"]]         ) {
@@ -867,10 +996,10 @@ function drawHeat(c     , g      )       {
 let picture                              ;
 
 /** The player's ship: its picture, with flames that flicker under it. */
-function drawShip(c     , x        , y        , time        )       {
+function drawShip(c     , x        , y        , time        , size = 1)       {
 	picture ??= Object.assign(new Image(), { src: SHIP });
-	for (const side of [-1, 1]) halo(c, x + side * 12, y + 30 + Math.sin(time * 40 + side) * 3, 14, "#38bdf8");
-	c.drawImage(picture, x - 40, y - 42, 80, 80);
+	for (const side of [-1, 1]) halo(c, x + side * 12 * size, y + (30 + Math.sin(time * 40 + side) * 3) * size, 14 * size, "#38bdf8");
+	c.drawImage(picture, x - 40 * size, y - 42 * size, 80 * size, 80 * size);
 }
 
 /** A spinning gold coin: what the ship collects, unlike anything the ducks throw. */
@@ -934,13 +1063,11 @@ function draw(c     , g      )       {
 			drawCoin(c, d.x, d.y, t);
 			continue;
 		}
-		const extra = { power: ["#fb923c", "⬆"], coolant: ["#60a5fa", "❄"], shield: ["#14b8a6", "🛡"] };
-		const weapon = d.kind === "bubble" || d.kind === "laser" || d.kind === "rocket" || d.kind === "wave";
-		const color = d.kind === "power" || d.kind === "coolant" || d.kind === "shield" ? extra[d.kind][0] : WEAPONS[d.kind].color;
-		const icon =
-			d.kind === "power" || d.kind === "coolant" || d.kind === "shield"
-				? extra[d.kind][1]
-				: { bubble: "★", laser: "⚡", rocket: "🚀", wave: "≋" }[d.kind];
+		const extra = { power: ["#fb923c", "⬆"], coolant: ["#60a5fa", "❄"], shield: ["#14b8a6", "🛡"], buddy: ["#2563eb", "✈"], heart: ["#f43f5e", "❤"] };
+		const item = d.kind === "heart" || d.kind === "power" || d.kind === "coolant" || d.kind === "shield" || d.kind === "buddy";
+		const weapon = !item;
+		const color = item ? extra[d.kind                      ][0] : WEAPONS[d.kind          ].color;
+		const icon = item ? extra[d.kind                      ][1] : { bubble: "★", laser: "⚡", rocket: "🚀", wave: "≋", bomb: "💣" }[d.kind          ];
 		const beat = 1 + Math.sin(t * 8) * 0.08;
 		halo(c, d.x, d.y, weapon ? 38 : 27, color ?? "#ffffff");
 		disc(c, d.x, d.y, (weapon ? 19 : 14) * beat, "#ffffff");
@@ -948,12 +1075,13 @@ function draw(c     , g      )       {
 		c.fillStyle = "#ffffff";
 		c.font = `bold ${weapon ? 19 : 14}px system-ui`;
 		c.fillText(icon ?? "?", d.x, d.y + 1);
-		if (d.kind === "bubble" || d.kind === "laser" || d.kind === "rocket" || d.kind === "wave") {
+		if (weapon || d.kind === "buddy" || d.kind === "heart") {
 			c.font = "bold 12px system-ui";
-			c.fillText(WEAPONS[d.kind].name, d.x, d.y + 31);
+			c.fillText(d.kind === "heart" ? "Thưởng máu" : d.kind === "buddy" ? "Phụ trợ" : WEAPONS[d.kind          ].name, d.x, d.y + 31);
 		}
 	}
 	if (g.mode === "play" || g.mode === "pause") {
+		for (const side of wingSides(g)) drawShip(c, g.x + side * WING_X, g.y + 14 + Math.sin(t * 5 + side) * 3, t, 0.52);
 		if (g.safe <= 0 || Math.floor(g.time * 10) % 2) drawShip(c, g.x, g.y, t);
 		if (g.shield) {
 			c.strokeStyle = "#7dd3fc";
@@ -966,7 +1094,8 @@ function draw(c     , g      )       {
 	for (const b of g.bits) {
 		const k = b.t / b.life;
 		c.globalAlpha = Math.max(0, k);
-		if (b.ring) {
+		if (b.flash) halo(c, b.x, b.y, b.size * (1.2 - k * 0.6), b.color);
+		else if (b.ring) {
 			c.strokeStyle = b.color;
 			c.lineWidth = 6 * k + 1;
 			c.beginPath();
@@ -1005,10 +1134,11 @@ function draw(c     , g      )       {
 			"Mũi tên / WASD: lái tàu",
 			"Giữ phím cách: bắn (coi chừng quá nóng)",
 			"X: bom Nova  ·  P: tạm dừng  ·  M: tắt tiếng",
+			"Chuột: di để lái, giữ nút chuột để bắn",
 			"Điện thoại: kéo để lái, dùng nút ở dưới",
 			"Nhặt 20 đồng xu được thêm một bom Nova",
 		].entries())
-			label(line, W / 2, 420 + i * 32, 17);
+			label(line, W / 2, 412 + i * 29, 16);
 		label("Bấm Enter hoặc chạm để chơi", W / 2, 620, 22, "#fde047");
 	}
 	if (g.mode === "pause") label("TẠM DỪNG", W / 2, H / 2, 36);
@@ -1042,9 +1172,22 @@ const tone = (freq, seconds, slide = 1, volume = 0.05) => {
 	o.stop(now + seconds);
 };
 game.sound = tone;
-const TUNE = [220, 0, 330, 294, 0, 262, 330, 0, 196, 0, 294, 262, 0, 247, 294, 370];
-let step = 0;
-setInterval(() => { const n = TUNE[step++ % TUNE.length]; if (game.mode === "play" && n) tone(n / 2, 0.22, 1, 0.04); }, 190);
+game.quack = (boss) => {
+	if (muted || !audio) return;
+	const o = audio.createOscillator(), f = audio.createBiquadFilter(), v = audio.createGain(), now = audio.currentTime;
+	const long = boss ? 0.24 : 0.12;
+	o.type = "sawtooth";
+	o.frequency.setValueAtTime(boss ? 230 : 560, now);
+	o.frequency.exponentialRampToValueAtTime(boss ? 90 : 270, now + long);
+	f.type = "bandpass";
+	f.frequency.value = boss ? 600 : 1300;
+	f.Q.value = 4;
+	v.gain.setValueAtTime(0.16, now);
+	v.gain.exponentialRampToValueAtTime(0.001, now + long);
+	o.connect(f).connect(v).connect(audio.destination);
+	o.start(now);
+	o.stop(now + long);
+};
 const wake = () => { audio ??= new AudioContext(); void audio.resume(); };
 const go = () => { if (game.mode === "title") start(game, 0); else if (game.mode === "over") start(game, sectorOf(game.wave)); };
 const name = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
@@ -1073,6 +1216,15 @@ el.addEventListener("pointerdown", (e) => {
 	game.keys.add("pointer");
 });
 el.addEventListener("pointermove", (e) => {
+	if (e.pointerType === "mouse") {
+		if (game.mode !== "play") return;
+		// The canvas is drawn with object-fit: contain, centred in its box.
+		const box = el.getBoundingClientRect();
+		const scale = Math.max(W / box.width, H / box.height);
+		game.x = (e.clientX - box.left - (box.width - W / scale) / 2) * scale;
+		game.y = (e.clientY - box.top - (box.height - H / scale) / 2) * scale;
+		return;
+	}
 	if (!drag || drag.id !== e.pointerId || game.mode !== "play") return;
 	const scale = Math.max(W / el.clientWidth, H / el.clientHeight);
 	game.x += (e.clientX - drag.x) * scale;
