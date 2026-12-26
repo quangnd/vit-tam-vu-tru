@@ -33,10 +33,10 @@ const H = 720;
  
 
 const WEAPONS                                                                              = {
-	bubble: { name: "Đạn sao", color: "#fbbf24", wait: 0.21, heat: 0.046 },
-	laser: { name: "Tia laser", color: "#22d3ee", wait: 0.17, heat: 0.046 },
-	rocket: { name: "Tên lửa đuổi", color: "#c084fc", wait: 0.38, heat: 0.075 },
-	wave: { name: "Sóng âm", color: "#4ade80", wait: 0.34, heat: 0.079 },
+	bubble: { name: "Đạn sao", color: "#fbbf24", wait: 0.21, heat: 0.038 },
+	laser: { name: "Tia laser", color: "#22d3ee", wait: 0.17, heat: 0.038 },
+	rocket: { name: "Tên lửa đuổi", color: "#c084fc", wait: 0.38, heat: 0.063 },
+	wave: { name: "Sóng âm", color: "#4ade80", wait: 0.34, heat: 0.066 },
 };
 
                        
@@ -56,6 +56,15 @@ const WEAPONS                                                                   
 	             
 	           
 	              
+	                                                                                     
+	              
+	              
+	               
+	                                                                                               
+	              
+	               
+	                
+	               
  
 
                
@@ -67,6 +76,17 @@ const WEAPONS                                                                   
 	             
 	             
 	              
+	              
+ 
+
+/** What the ducks throw: a bubble unless said otherwise. */
+                       
+	          
+	          
+	           
+	           
+	                                    
+	                                                                               
 	              
  
 
@@ -88,11 +108,13 @@ const WEAPONS                                                                   
 	             
 	               
 	              
+	                                             
+	             
 	          
 	          
 	              
 	              
-	                                                          
+	              
 	                                              
 	            
 	                  
@@ -101,6 +123,13 @@ const WEAPONS                                                                   
 
 const SECTORS = ["Bồn Tắm Ngân Hà", "Dải Bọt Xà Phòng", "Tổ Vịt Chúa"];
 const WAVES_PER_SECTOR = 4;
+/** The beam: how long it burns after its warning, and half its width. */
+const BEAM_FIRES = 0.8;
+const BEAM_HALF = 24;
+const COINS_PER_BOMB = 20;
+const MAX_BOMBS = 3;
+/** The duck king's health: 250, 550, 900, 1300 … each level adds more than the one before. */
+const queenHp = (level        ) => 25 * level * (level + 9);
 
 function createGame(best        )       {
 	return {
@@ -121,6 +150,7 @@ function createGame(best        )       {
 		time: 0,
 		banner: 0,
 		shake: 0,
+		gift: 0,
 		x: W / 2,
 		y: H - 70,
 		ducks: [],
@@ -145,8 +175,8 @@ function sectorOf(wave        )         {
 }
 
 function duck(kind      , hx        , hy        , wait        , wave        )       {
-	const hp = { drifter: 4, zapper: 6, shell: 14, splitter: 8, mini: 2, queen: 300 + wave * 30 }[kind];
-	const r = { drifter: 19, zapper: 20, shell: 23, splitter: 24, mini: 13, queen: 70 }[kind];
+	const hp = { drifter: 4, zapper: 6, shell: 14, splitter: 8, mini: 2, queen: queenHp(Math.ceil(wave / WAVES_PER_SECTOR)) }[kind];
+	const r = { drifter: 19, zapper: 20, shell: 23, splitter: 24, mini: 13, queen: 92 }[kind];
 	return {
 		kind,
 		x: hx < W / 2 ? -50 : W + 50,
@@ -173,7 +203,7 @@ function spawnWave(g      )       {
 	if (w % 2 === 1) g.drops.push({ x: 80 + Math.random() * (W - 160), y: -20, kind: others[w % others.length] ?? "laser" });
 	const step = (w - 1) % WAVES_PER_SECTOR;
 	if (step === WAVES_PER_SECTOR - 1) {
-		g.ducks = [duck("queen", W / 2, 180, 1, w)];
+		g.ducks = [duck("queen", W / 2, 190, 1, w)];
 		return;
 	}
 	const spots                     = [];
@@ -293,10 +323,98 @@ function bolt(g      , x        , y        , angle        , speed        )      
 	g.bolts.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed });
 }
 
+/** The duck king: the level (1, 2, 3 …) sets how fast, how thick and how many kinds of attack. */
+function boss(g      , j      , dt        )       {
+	const level = Math.ceil(g.wave / WAVES_PER_SECTOR);
+	const angry = j.hp < j.max / 2;
+	const quick = Math.min(level, 6);
+	// From level 3 it swoops down at the ship and swims back up.
+	const swooping = (j.swoop ?? 0) > 0;
+	if (swooping) j.swoop = (j.swoop ?? 0) - dt;
+	const tx = swooping ? g.x : W / 2 + Math.sin(g.time * (0.5 + quick * 0.15)) * 140;
+	const ty = swooping && (j.swoop ?? 0) > 0.6 ? H - 260 : j.hy + Math.sin(g.time * 1.3) * 30;
+	j.x += (tx - j.x) * dt * 1.6;
+	j.y += (ty - j.y) * dt * (swooping ? 2.2 : 1.5);
+	if (j.y < 60) return;
+	const speed = 150 + quick * 22;
+	// Supplies shaken loose in the fight: a gun level while there is one to gain, then weapons and coolant by turns.
+	j.supply = (j.supply ?? 1.5) - dt;
+	if (j.supply <= 0) {
+		j.gifts = (j.gifts ?? 0) + 1;
+		const others = (Object.keys(WEAPONS)            ).filter((k) => k !== g.weapon);
+		const spare       = j.gifts % 4 === 0 ? (others[j.gifts % others.length] ?? "laser") : "coolant";
+		const kind       = g.power < 4 && j.gifts % 4 !== 0 ? "power" : spare;
+		g.drops.push({ x: 50 + Math.random() * (W - 100), y: j.y + 40, kind });
+		j.supply = 6;
+	}
+	// The beam: a second of warning, then it burns the column.
+	if ((j.beam ?? 0) > 0) {
+		const before = j.beam ?? 0;
+		j.beam = before - dt;
+		if (before > BEAM_FIRES && j.beam <= BEAM_FIRES) g.sound(90, BEAM_FIRES, 3);
+		if (j.beam <= BEAM_FIRES && Math.abs(g.x - (j.beamX ?? 0)) < BEAM_HALF + 8 && g.y > j.y) hurt(g);
+	}
+	// From level 2 a turning spiral of bubbles.
+	if ((j.spin ?? 0) > 0) {
+		const before = Math.floor((j.spin ?? 0) / 0.11);
+		j.spin = (j.spin ?? 0) - dt;
+		const arms = level >= 3 ? 3 : 2;
+		if (Math.floor(j.spin / 0.11) !== before)
+			for (let arm = 0; arm < arms; arm++) bolt(g, j.x, j.y + 20, g.time * 2.6 + (arm * Math.PI * 2) / arms, speed * 0.9);
+	}
+	j.fire -= dt;
+	if (j.fire > 0) return;
+	const attacks = ["ring", "aim", "feathers", ...(level >= 2 ? ["big", "spiral"] : []), ...(level >= 3 ? ["beam", "seekers", "swoop"] : [])];
+	j.turn = (j.turn ?? 0) + 1;
+	const attack = attacks[(j.turn - 1) % attacks.length];
+	if (attack === "ring") {
+		const n = 9 + quick * 2 + (angry ? 3 : 0);
+		for (let i = 0; i < n; i++) bolt(g, j.x, j.y + 30, (i / n) * Math.PI * 2 + g.time, speed);
+	} else if (attack === "aim") {
+		const side = Math.min(quick, 3) + (angry ? 1 : 0);
+		const at = Math.atan2(g.y - j.y, g.x - j.x);
+		for (let i = -side; i <= side; i++) bolt(g, j.x, j.y + 40, at + i * 0.17, speed * 1.2);
+	} else if (attack === "feathers") {
+		// Fast darts from the wings, with a gap to slip through.
+		const gap = Math.floor(Math.random() * 7);
+		for (let i = 0; i < 8; i++)
+			if (i !== gap && i !== gap + 1)
+				g.bolts.push({ x: 40 + i * 57, y: j.y + 20 + (i % 2) * 18, vx: 0, vy: speed * 1.6, kind: "feather" });
+		g.sound(700, 0.25, 0.4);
+	} else if (attack === "big") {
+		const at = Math.atan2(g.y - j.y, g.x - j.x);
+		g.bolts.push({ x: j.x, y: j.y + 50, vx: Math.cos(at) * speed * 0.7, vy: Math.sin(at) * speed * 0.7, kind: "big", fuse: 1.3 });
+	} else if (attack === "seekers") {
+		for (const s of [-1, 1]) g.bolts.push({ x: j.x + s * 70, y: j.y + 20, vx: s * 120, vy: 60, kind: "seeker", fuse: 2.6 });
+	} else if (attack === "beam") {
+		j.beam = BEAM_FIRES + 1;
+		j.beamX = g.x;
+	} else if (attack === "spiral") j.spin = 1.6;
+	else j.swoop = 1.8;
+	if (angry && g.ducks.length < 3 + quick) {
+		for (const s of [-1, 1]) {
+			const child = duck("mini", W / 2 + s * 180, 340, 0, g.wave);
+			child.dive = 0.01;
+			child.x = j.x + s * 80;
+			child.y = j.y;
+			g.ducks.push(child);
+		}
+	}
+	j.fire = Math.max(0.9, 2.2 - quick * 0.25) * (angry ? 0.75 : 1);
+}
+
 function update(g      , dt        )       {
 	if (g.mode !== "play") return;
 	g.time += dt;
 	g.banner -= dt;
+	g.gift -= dt;
+	// A full purse turns into a bomb as soon as there is room for one.
+	if (g.crystals >= COINS_PER_BOMB && g.novas < MAX_BOMBS) {
+		g.crystals = 0;
+		g.novas++;
+		g.gift = 2;
+		g.sound(520, 0.35, 2.5);
+	}
 	g.safe -= dt;
 	g.cool -= dt;
 	g.shake = Math.max(0, g.shake - dt);
@@ -350,24 +468,7 @@ function update(g      , dt        )       {
 		j.wait -= dt;
 		if (j.wait > 0) continue;
 		if (j.kind === "queen") {
-			j.x += (W / 2 + Math.sin(g.time * 0.6 * hard) * 150 - j.x) * dt * 1.5;
-			j.y += (j.hy + Math.sin(g.time * 1.3) * 30 - j.y) * dt * 1.5;
-			j.fire -= dt;
-			if (j.fire <= 0 && j.y > 60) {
-				const angry = j.hp < j.max / 2;
-				const n = angry ? 13 : 9;
-				for (let i = 0; i < n; i++) bolt(g, j.x, j.y + 30, (i / n) * Math.PI * 2 + g.time, 165 * Math.min(hard, 1.8));
-				if (angry && g.ducks.length < 6) {
-					for (const side of [-1, 1]) {
-						const child = duck("mini", W / 2 + side * 180, 330, 0, g.wave);
-						child.dive = 0.01;
-						child.x = j.x + side * 60;
-						child.y = j.y;
-						g.ducks.push(child);
-					}
-				}
-				j.fire = angry ? 1.5 : 2.1;
-			}
+			boss(g, j, dt);
 		} else if (j.dive > 0) {
 			// A dive: steer at the ship, leave by the bottom, come back from the top.
 			j.dive += dt;
@@ -407,10 +508,23 @@ function update(g      , dt        )       {
 			if (j.kind !== "queen") damage(g, j, 99);
 		}
 	}
-	for (const b of g.bolts) {
+	for (const b of [...g.bolts]) {
+		if (b.fuse !== undefined) b.fuse -= dt;
+		if (b.kind === "seeker" && (b.fuse ?? 0) > 0) {
+			// It turns after the ship, slowly enough to be led astray.
+			const at = Math.atan2(g.y - b.y, g.x - b.x);
+			b.vx += (Math.cos(at) * 210 - b.vx) * dt * 1.8;
+			b.vy += (Math.sin(at) * 210 - b.vy) * dt * 1.8;
+		}
+		if (b.kind === "big" && (b.fuse ?? 0) <= 0) {
+			for (let i = 0; i < 8; i++) bolt(g, b.x, b.y, (i / 8) * Math.PI * 2, 170);
+			g.sound(180, 0.2, 2);
+			b.y = H + 99;
+			continue;
+		}
 		b.x += b.vx * dt;
 		b.y += b.vy * dt;
-		if (Math.hypot(g.x - b.x, g.y - b.y) < 15) {
+		if (Math.hypot(g.x - b.x, g.y - b.y) < (b.kind === "big" ? 28 : 15)) {
 			b.y = H + 99;
 			hurt(g);
 		}
@@ -425,11 +539,7 @@ function update(g      , dt        )       {
 			g.sound(880, 0.1, 1.5);
 			if (d.kind === "crystal") {
 				g.score += 50;
-				g.crystals++;
-				if (g.crystals >= 20) {
-					g.crystals = 0;
-					g.novas = Math.min(3, g.novas + 1);
-				}
+				g.crystals = Math.min(COINS_PER_BOMB, g.crystals + 1);
 			} else if (d.kind === "power") g.power = Math.min(4, g.power + 1);
 			else if (d.kind === "coolant") {
 				g.heat = 0;
@@ -486,6 +596,10 @@ function oval(c     , x        , y        , rx        , ry        , color       
 
 /** A bath-toy duck, drawn around 0,0 at a size of 20, then scaled: round head, big shiny eyes, rosy cheeks. */
 function drawDuck(c     , j      , time        )       {
+	if (j.kind === "queen") {
+		drawBoss(c, j, time);
+		return;
+	}
 	const color = j.flash > 0 ? "#ffffff" : COLORS[j.kind];
 	const flap = Math.sin(time * 9 + j.phase);
 	c.save();
@@ -538,20 +652,97 @@ function drawDuck(c     , j      , time        )       {
 			c.stroke();
 		}
 	}
-	if (j.kind === "queen") {
-		c.fillStyle = "#fbbf24";
+	c.restore();
+}
+
+/** The duck king, huge: dark feathers, horns, a toothed beak, burning eyes. Drawn around 0,0, then scaled. */
+function drawBoss(c     , j      , time        )       {
+	const angry = j.hp > 0 && j.hp < j.max / 2;
+	const level = Math.max(1, Math.round((Math.sqrt(81 + (4 * j.max) / 25) - 9) / 2));
+	const feathers = j.flash > 0 ? "#ffffff" : (["#4c2a85", "#7f1d3a", "#1f2a44"][(level - 1) % 3] ?? "#4c2a85");
+	const shape = (color        , points                                        ) => {
+		c.fillStyle = color;
 		c.beginPath();
-		c.moveTo(-11, -19);
-		for (const [x, y] of [[-13, -32], [-6, -25], [0, -35], [6, -25], [13, -32], [11, -19]]         ) c.lineTo(x, y);
+		for (const [x, y] of points) c.lineTo(x, y);
 		c.fill();
-		disc(c, 0, -23, 2, "#ef4444");
+	};
+	c.save();
+	c.translate(j.x, j.y);
+	c.scale(j.r / 60, j.r / 60);
+	halo(c, 0, 0, 105 + Math.sin(time * 4) * 8, angry ? "#ef4444" : "#a855f7");
+	const beat = Math.sin(time * 3.5) * 9;
+	// Ragged wings.
+	for (const s of [-1, 1])
+		shape(feathers, [[s * 35, -5], [s * 66, -40 - beat], [s * 98, -34 - beat], [s * 82, -12], [s * 100, 4 - beat], [s * 76, 10], [s * 86, 32], [s * 60, 27], [s * 58, 46], [s * 32, 30]]);
+	for (const s of [-1, 1]) shape("#ff7a1a", [[s * 14, 52], [s * 40, 72], [s * 27, 68], [s * 23, 80], [s * 15, 68], [s * 4, 74]]);
+	oval(c, 0, 24, 50, 38, feathers);
+	oval(c, 0, 34, 30, 23, "#ffffff22");
+	disc(c, 0, -18, 42, feathers);
+	// Horns and a spiked crown.
+	for (const s of [-1, 1]) shape("#e7e5e4", [[s * 26, -48], [s * 58, -66], [s * 66, -88], [s * 44, -74], [s * 14, -56]]);
+	shape("#fbbf24", [[-24, -52], [-28, -82], [-14, -66], [0, -90], [14, -66], [28, -82], [24, -52]]);
+	disc(c, 0, -62, 4.5, "#ef4444");
+	for (const s of [-1, 1]) {
+		halo(c, s * 17, -25, 20, "#ff2d2d");
+		oval(c, s * 17, -24, 12, 8, "#fde047", s * -0.25);
+		oval(c, s * 16, -23, 3, 7, "#450a0a");
+		shape("#14091f", [[s * 3, -27], [s * 34, -46], [s * 33, -34], [s * 5, -20]]);
+	}
+	// The open beak and its teeth.
+	const gape = 9 + Math.abs(Math.sin(time * 2.5)) * 8;
+	oval(c, 0, 2 + gape / 2, 25, gape, "#3b0a12");
+	shape("#ff9f1c", [[-34, -4], [0, -15], [34, -4], [20, 5], [0, 0], [-20, 5]]);
+	shape("#e8750a", [[-26, 6 + gape], [0, 12 + gape], [26, 6 + gape], [0, 25 + gape]]);
+	for (let i = -2; i <= 2; i++) {
+		shape("#fffbeb", [[i * 9 - 4, 2], [i * 9 + 4, 2], [i * 9, 11]]);
+		shape("#fffbeb", [[i * 8 - 3.5, 8 + gape], [i * 8 + 3.5, 8 + gape], [i * 8, gape]]);
 	}
 	c.restore();
-	if (j.kind === "queen") {
-		c.fillStyle = "#00000088";
-		c.fillRect(90, 56, 300, 10);
-		c.fillStyle = "#fb7185";
-		c.fillRect(90, 56, (300 * Math.max(0, j.hp)) / j.max, 10);
+	if (j.hp > 0) {
+		c.fillStyle = "#000000aa";
+		c.fillRect(60, 82, 290, 14);
+		c.fillStyle = angry ? "#dc2626" : "#9333ea";
+		c.fillRect(60, 82, (290 * j.hp) / j.max, 14);
+		c.textAlign = "center";
+		c.fillStyle = "#ffffff";
+		c.font = "bold 11px system-ui";
+		c.fillText(`VỊT CHÚA · CẤP ${level}${angry ? " · NỔI GIẬN!" : ""}`, 205, 89.5);
+	}
+}
+
+function drawBolt(c     , b      , time        )       {
+	if (b.kind === "feather") {
+		halo(c, b.x, b.y, 16, "#fb923c");
+		oval(c, b.x, b.y, 4.5, 15, "#fed7aa");
+		c.fillStyle = "#c2410c";
+		c.fillRect(b.x - 1, b.y - 18, 2, 30);
+		return;
+	}
+	const big = b.kind === "big";
+	const seeker = b.kind === "seeker";
+	const r = big ? 20 + Math.sin(time * 18) * 3 : seeker ? 11 : 7;
+	halo(c, b.x, b.y, r * 2.2, seeker ? "#ef4444" : big ? "#a855f7" : "#f472b6");
+	disc(c, b.x, b.y, r, seeker ? "#fca5a5" : big ? "#d8b4fe" : "#bae6fd");
+	disc(c, b.x - r * 0.3, b.y - r * 0.3, r * 0.3, "#ffffff");
+	if (seeker) disc(c, b.x, b.y, 4, "#7f1d1d");
+}
+
+/** The boss's beam: a blinking line while it gathers, then a burning column. */
+function drawBeam(c     , j      , time        )       {
+	const x = j.beamX ?? 0;
+	const top = j.y + 20;
+	if ((j.beam ?? 0) > BEAM_FIRES) {
+		c.fillStyle = Math.floor(time * 12) % 2 ? "#ef444466" : "#ef444422";
+		c.fillRect(x - BEAM_HALF, top, BEAM_HALF * 2, H - top);
+		c.textAlign = "center";
+		c.fillStyle = "#fecaca";
+		c.font = "bold 24px system-ui";
+		c.fillText("⚠", x, H - 150);
+		return;
+	}
+	for (const [half, color] of [[BEAM_HALF + 6, "#ef444477"], [BEAM_HALF * 0.7, "#fb7185"], [7, "#ffffff"]]         ) {
+		c.fillStyle = color;
+		c.fillRect(x - half, top, half * 2, H - top);
 	}
 }
 
@@ -614,6 +805,33 @@ function drawShot(c     , s      , power        , time        )       {
 		c.fill();
 	}
 	c.restore();
+}
+
+/** Under the hearts: the bombs held, and coins filling a bar towards the next one. */
+function drawPurse(c     , g      )       {
+	const full = g.novas >= MAX_BOMBS;
+	const x = W - 150;
+	c.fillStyle = "#00000088";
+	c.fillRect(x - 16, 34, 156, 40);
+	drawCoin(c, x - 3, 46, 0);
+	c.fillStyle = "#ffffff33";
+	c.fillRect(x + 12, 40, 94, 12);
+	c.fillStyle = "#d97706";
+	c.fillRect(x + 12, 40, (94 * g.crystals) / COINS_PER_BOMB, 12);
+	c.textAlign = "center";
+	c.fillStyle = "#ffffff";
+	c.font = "bold 11px system-ui";
+	c.fillText(`${g.crystals}/${COINS_PER_BOMB} xu`, x + 59, 46.5);
+	c.font = "16px system-ui";
+	c.fillText("→💣", x + 123, 46);
+	c.font = "bold 12px system-ui";
+	c.fillStyle = full ? "#fde047" : "#bae6fd";
+	c.fillText(`${g.novas}/${MAX_BOMBS} bom`, x + 62, 64);
+	if (g.gift > 0) {
+		c.font = "bold 28px system-ui";
+		c.fillStyle = "#fde047";
+		c.fillText("💣 +1 BOM!", W / 2, H / 2 + 80);
+	}
 }
 
 /** The heat gauge: a tall thermometer at the right edge. */
@@ -706,12 +924,9 @@ function draw(c     , g      )       {
 	c.save();
 	if (g.shake > 0) c.translate((Math.random() - 0.5) * g.shake * 24, (Math.random() - 0.5) * g.shake * 24);
 	for (const s of g.shots) drawShot(c, s, g.power, t);
+	for (const j of g.ducks) if ((j.beam ?? 0) > 0) drawBeam(c, j, t);
 	for (const j of g.ducks) drawDuck(c, j, t);
-	for (const b of g.bolts) {
-		halo(c, b.x, b.y, 15, "#f472b6");
-		disc(c, b.x, b.y, 7, "#bae6fd");
-		disc(c, b.x - 2, b.y - 2, 2.5, "#ffffff");
-	}
+	for (const b of g.bolts) drawBolt(c, b, t);
 	c.textAlign = "center";
 	c.textBaseline = "middle";
 	for (const d of g.drops) {
@@ -772,7 +987,7 @@ function draw(c     , g      )       {
 		label(`Kỷ lục ${g.best}`, 12, 40, 13, "#bae6fd");
 		c.textAlign = "right";
 		label("❤".repeat(Math.max(0, g.lives)), W - 12, 20, 22, "#fb7185");
-		label(`Nova ${g.novas}  ·  Xu ${g.crystals}/20`, W - 12, 42, 13, "#bae6fd");
+		drawPurse(c, g);
 		drawHeat(c, g);
 		c.textAlign = "left";
 		label(`${WEAPONS[g.weapon].name} · cấp ${g.power}`, 12, H - 18, 17, WEAPONS[g.weapon].color);
